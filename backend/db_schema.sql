@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     source      TEXT DEFAULT 'manual', -- greenhouse, lever, remoteok, manual
     tags        TEXT[] DEFAULT '{}',
     posted_at   TEXT,
-    job_embedding VECTOR(768),        -- Gemini text-embedding-004 output
+    job_embedding VECTOR(768),        -- 768-dim vector (FastEmbed / Gemini gemini-embedding-2 output_dimensionality=768)
     created_at  TIMESTAMPTZ DEFAULT NOW(),
     updated_at  TIMESTAMPTZ DEFAULT NOW()
 );

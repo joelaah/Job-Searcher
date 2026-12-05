@@ -58,8 +58,9 @@ class Config:
     # Embedding model config
     EMBEDDING_MODEL: str = "BAAI/bge-base-en-v1.5"  # 768-dim local FastEmbed
     EMBEDDING_DIMENSIONS: int = 768
+    GEMINI_EMBEDDING_MODEL: str = "gemini-embedding-2"
     GROQ_MODEL: str = "qwen/qwen3.8-27b"
-    LLM_MODEL: str = "gemini-2.0-flash"
+    LLM_MODEL: str = "gemini-3.5-flash-lite"
 
     # Email Reader & Job Copilot
     IMAP_HOST: str = os.getenv("IMAP_HOST", "imap.gmail.com")

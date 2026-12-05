@@ -553,6 +553,50 @@ work_authorization:
         dot_miss = sum(a * b for a, b in zip(v1, v2[1]))
         self.assertGreater(dot_match, dot_miss)
 
+    def test_gemini_model_config_and_768d_embeddings(self):
+        """Verify active Gemini model IDs and explicit 768-dim output_dimensionality."""
+        from config import Config
+        import embeddings as emb_mod
+
+        self.assertEqual(Config.LLM_MODEL, "gemini-3.5-flash-lite")
+        self.assertEqual(Config.GEMINI_EMBEDDING_MODEL, "gemini-embedding-2")
+        self.assertEqual(Config.EMBEDDING_DIMENSIONS, 768)
+
+        mock_gemini = MagicMock()
+        mock_embedding = MagicMock()
+        mock_embedding.values = [0.01] * 768
+        mock_gemini.models.embed_content.return_value = MagicMock(embeddings=[mock_embedding])
+
+        with patch.object(emb_mod, "_get_gemini_client", return_value=mock_gemini):
+            single_vec = emb_mod.generate_embedding("Senior Python Backend Engineer")
+            batch_vecs = emb_mod.generate_embeddings_batch(["FastAPI role", "Pgvector role"], delay_between_batches=0)
+
+        self.assertEqual(len(single_vec), 768)
+        self.assertEqual(len(batch_vecs), 2)
+        self.assertEqual(len(batch_vecs[0]), 768)
+        self.assertEqual(mock_gemini.models.embed_content.call_count, 3)
+
+        for call in mock_gemini.models.embed_content.call_args_list:
+            self.assertEqual(call.kwargs["model"], "gemini-embedding-2")
+            self.assertEqual(call.kwargs["config"].output_dimensionality, 768)
+
+    def test_scorer_uses_active_gemini_llm_model(self):
+        """Verify scorer._call_llm falls back to gemini-3.5-flash-lite when Groq is unavailable."""
+        import scorer
+
+        mock_gemini = MagicMock()
+        mock_gemini.models.generate_content.return_value = MagicMock(text='{"match_score": 88}')
+
+        with patch.object(scorer, "_get_groq_client", return_value=None), \
+             patch.object(scorer, "_get_gemini_client", return_value=mock_gemini):
+            raw = scorer._call_llm("Evaluate resume fit")
+
+        self.assertEqual(raw, '{"match_score": 88}')
+        mock_gemini.models.generate_content.assert_called_once_with(
+            model="gemini-3.5-flash-lite",
+            contents="Evaluate resume fit",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

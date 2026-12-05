@@ -1,7 +1,8 @@
 """
 JOB SeArCh — Embedding Generator
-Uses Google Gemini's free-tier text-embedding-004 model to generate
-768-dimensional vectors for job descriptions and user resumes.
+Uses Google Gemini's gemini-embedding-2 model (configured with
+output_dimensionality=768) or local FastEmbed to generate 768-dimensional
+vectors for job descriptions and user resumes.
 
 Cost: $0 — Gemini embedding API is free up to 1,500 requests/minute.
 """
@@ -12,6 +13,7 @@ import os
 import re
 import time
 from google import genai
+from google.genai import types
 from config import Config
 
 
@@ -71,6 +73,18 @@ def _get_gemini_client():
     return _gemini_client
 
 
+def _embed_with_gemini(gemini, text: str) -> list[float]:
+    """Generate a 768-dim embedding vector via Gemini, preserving pgvector compatibility."""
+    result = gemini.models.embed_content(
+        model=Config.GEMINI_EMBEDDING_MODEL,
+        contents=text,
+        config=types.EmbedContentConfig(
+            output_dimensionality=Config.EMBEDDING_DIMENSIONS,
+        ),
+    )
+    return list(result.embeddings[0].values)
+
+
 # ──────────────────────────────────────────
 # Single Text → Vector
 # ──────────────────────────────────────────
@@ -87,11 +101,7 @@ def generate_embedding(text: str) -> list[float]:
     gemini = _get_gemini_client()
     if gemini is not None:
         try:
-            result = gemini.models.embed_content(
-                model="text-embedding-004",
-                contents=text[:8000],
-            )
-            return list(result.embeddings[0].values)
+            return _embed_with_gemini(gemini, text[:8000])
         except Exception as e:
             print(f"[Embeddings] Gemini embedding failed, falling back to local FastEmbed: {e}")
 
@@ -166,11 +176,7 @@ def generate_embeddings_batch(
                     all_embeddings.append([0.0] * Config.EMBEDDING_DIMENSIONS)
                     continue
 
-                result = gemini.models.embed_content(
-                    model="text-embedding-004",
-                    contents=truncated,
-                )
-                all_embeddings.append(list(result.embeddings[0].values))
+                all_embeddings.append(_embed_with_gemini(gemini, truncated))
 
             except Exception as e:
                 if _is_low_ram_cloud():
