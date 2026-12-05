@@ -14,71 +14,35 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from config import Config
-
-
-_gemini_client = None
-_groq_client = None
+import llm_client
 
 
 def _get_gemini():
-    global _gemini_client
-    if _gemini_client is None and Config.GEMINI_API_KEY:
-        from google import genai
-        _gemini_client = genai.Client(api_key=Config.GEMINI_API_KEY)
-    return _gemini_client
+    return llm_client.get_gemini_client()
 
 
 def _get_groq():
-    global _groq_client
-    if _groq_client is None and Config.GROQ_API_KEY:
-        from groq import Groq
-        _groq_client = Groq(api_key=Config.GROQ_API_KEY)
-    return _groq_client
+    return llm_client.get_groq_client()
 
 
 def _call_llm(prompt: str, max_tokens: int = 400) -> str:
     """Call Groq (primary) or Gemini (fallback) for question answering."""
-    # 1. Try Groq
-    groq = _get_groq()
-    if groq is not None:
-        try:
-            resp = groq.chat.completions.create(
-                model=Config.GROQ_MODEL,
-                messages=[
-                    {
-                        "role": "system",
-                        "content": (
-                            "You are helping a job applicant fill out their application form. "
-                            "Write natural, honest, professional answers. "
-                            "Keep answers concise (2-4 sentences for short answers, "
-                            "1 paragraph for longer ones). "
-                            "NEVER fabricate experience or skills not mentioned in the resume. "
-                            "Return ONLY the answer text, no explanations or JSON."
-                        ),
-                    },
-                    {"role": "user", "content": prompt},
-                ],
-                temperature=0.3,
-                max_tokens=max_tokens,
-            )
-            content = resp.choices[0].message.content or ""
-            return content.strip()
-        except Exception as e:
-            print(f"[QuestionAnswerer] Groq failed, trying Gemini: {e}")
-
-    # 2. Try Gemini
-    gemini = _get_gemini()
-    if gemini is not None:
-        try:
-            response = gemini.models.generate_content(
-                model=Config.LLM_MODEL,
-                contents=prompt,
-            )
-            return response.text.strip()
-        except Exception as e:
-            print(f"[QuestionAnswerer] Gemini failed: {e}")
-
-    return ""
+    return llm_client.call_llm(
+        prompt,
+        system_prompt=(
+            "You are helping a job applicant fill out their application form. "
+            "Write natural, honest, professional answers. "
+            "Keep answers concise (2-4 sentences for short answers, "
+            "1 paragraph for longer ones). "
+            "NEVER fabricate experience or skills not mentioned in the resume. "
+            "Return ONLY the answer text, no explanations or JSON."
+        ),
+        temperature=0.3,
+        max_tokens=max_tokens,
+        json_mode=False,
+        groq_client=_get_groq(),
+        gemini_client=_get_gemini(),
+    )
 
 
 def determine_work_auth_answer(

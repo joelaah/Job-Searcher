@@ -7,7 +7,7 @@
   <img src="https://img.shields.io/badge/AI-Google%20Gemini%20%26%20Groq-4285F4?logo=google&logoColor=white" alt="Gemini & Groq" />
   <img src="https://img.shields.io/badge/Embeddings-768--dim%20FastEmbed-FF6F00?logo=huggingface&logoColor=white" alt="FastEmbed" />
   <img src="https://img.shields.io/badge/Security-Zero--Knowledge%20RAM%20Vault-E0234E?logo=shield&logoColor=white" alt="Zero-Knowledge" />
-  <img src="https://img.shields.io/badge/Tests-15%2F15%20Passing-brightgreen?logo=checkmarx&logoColor=white" alt="Tests Passing" />
+  <img src="https://img.shields.io/badge/Tests-20%2F20%20Backend%20%7C%2033%2F33%20Flutter-brightgreen?logo=checkmarx&logoColor=white" alt="Tests Passing" />
   <img src="https://img.shields.io/badge/License-MIT-green" alt="MIT License" />
 </p>
 
@@ -68,8 +68,8 @@ flowchart TB
     subgraph Backend["FastAPI Microservice (Python 3.12)"]
         GATEWAY["API Gateway + SlowAPI Rate Limiter\n(CORS, Throttling, Request Guard)"]
         SCRAPERS["Multi-Source ATS Scraper Fleet\n(Ashby, Greenhouse, Lever, Custom URL)"]
-        EMBED["FastEmbed Pipeline\n(768-dim BAAI/bge-base-en-v1.5)"]
-        REASONER["LLM Reranker & Pitch Synthesizer\n(Gemini 2.0 Flash / Groq Qwen)"]
+        EMBED["Embedding Pipeline\n(768-dim FastEmbed / Gemini Embedding 2)"]
+        REASONER["LLM Reranker & Pitch Synthesizer\n(Gemini 3.5 Flash-Lite / Groq Qwen)"]
         
         GATEWAY --> SCRAPERS
         SCRAPERS --> EMBED
@@ -79,8 +79,8 @@ flowchart TB
     subgraph Database["Supabase Cloud Infrastructure"]
         PG["PostgreSQL 15 Database"]
         PGVEC["pgvector Extension\n(HNSW Cosine Similarity Index)"]
-        RPC["match_jobs() Vector RPC Function"]
-        TELEMETRY["Market Telemetry & Feedback Logs"]
+        RPC["match_jobs_for_user() Vector RPC Function"]
+        TELEMETRY["user_profiles & user_job_interactions"]
         
         PG --- PGVEC
         PGVEC --- RPC
@@ -110,8 +110,10 @@ The Python FastAPI backend exposes high-performance REST endpoints protected by 
 | Method | Endpoint | Rate Limit | Purpose |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/health` | 60/min | System and scraper health telemetry |
+| `POST` | `/api/score-jobs` | 20/min | Semantic similarity + LLM fit scoring (Gemini/Groq) |
 | `POST` | `/api/scrape-url` | 10/min | Live headless extraction from an arbitrary careers URL |
-| `POST` | `/api/auto-apply` | 15/min | Playwright stealth form pre-filler with human-in-the-loop controls |
+| `POST` | `/api/scrape-all` | 2/hour | Batch synchronization across Greenhouse, Lever, and Ashby boards |
+| `POST` | `/api/auto-apply` | 5/min | Playwright stealth form pre-filler with human-in-the-loop controls (local desktop/Docker) |
 | `GET` | `/api/profile/status` | 30/min | Local candidate profile verification status |
 
 ### Live URL Scraper Payload (`POST /api/scrape-url`)
@@ -152,6 +154,7 @@ curl -X POST "http://localhost:8000/api/scrape-url" \
 - **Zero-Knowledge RAM-Only Isolation**: Passwords and application credentials loaded via CSV exist **only within Dart runtime heap memory**. No cookies, `localStorage`, `sessionStorage`, or backend databases store sensitive credentials. Refreshing the browser tab purges the heap immediately.
 - **Anti-SSRF Protections**: Scraper endpoints reject loopback and private IP blocks (`127.0.0.1`, `10.0.0.0/8`, `192.168.0.0/16`, `169.254.169.254`), permitting only valid public `http://` and `https://` schemas.
 - **Rate-Limiting Defense**: Outbound scraping and inbound queries are guarded by `slowapi` to prevent abuse.
+- **Unauthenticated Endpoints (Documented Limitation)**: `/api/profile/status`, `/api/email/*`, `/api/scrape-url`, and `/api/auto-apply` currently have no authentication layer, as the FastAPI backend is designed for local desktop/single-user execution.
 - **Supabase RLS & Key Separation**: Anonymous client tokens are restricted by Row Level Security; service-role privileges reside strictly on the private server.
 - *Detailed security disclosures available in [`docs/SECURITY.md`](docs/SECURITY.md).*
 
@@ -161,7 +164,7 @@ curl -X POST "http://localhost:8000/api/scrape-url" \
 
 Both the frontend client and the Python backend feature automated test suites verifying data models, state transitions, parsing logic, and API endpoints.
 
-### Run Flutter Test Suite (27/27 Passing)
+### Run Flutter Test Suite (33/33 Passing)
 ```bash
 # Runs JobModel, LocalCredential, BLoC, and widget tests
 flutter test
@@ -169,16 +172,16 @@ flutter test
 ```
 00:00 +0: loading test/job_model_test.dart
 ...
-00:13 +27: All tests passed!
+33 tests passed across 7 test files!
 ```
 
-### Run Python Backend Test Suite (15/15 Passing)
+### Run Python Backend Test Suite (20/20 Passing)
 ```bash
 cd backend
 python -m unittest test_server.py -v
 ```
 ```
-Ran 15 tests in 0.900s
+Ran 20 tests in 0.872s (mocked scrapers/LLM/embeddings/profile)
 
 OK
 ```
@@ -247,8 +250,8 @@ JOB SeArCh is architected with a privacy-first, frictionless access model engine
 |:--|:--|:--|
 | **Client Session Persistence** | `shared_preferences` / Browser `localStorage` | **Instant Resume & Persistence**: Saved roles, application status (`applied`, `dismissed`), and scraped job caches persist across page reloads without forcing mandatory account sign-up. |
 | **Credential Assistant** | Volatile RAM Isolated Vault | **Zero-Knowledge**: Candidate application portal logins remain strictly in browser memory. Passwords and credentials never touch network requests, FastAPI logs, or Supabase tables. |
-| **Vector Engine** | Supabase `pgvector` (PostgreSQL 15) | **HNSW Cosine Similarity**: 768-dimensional job embeddings queryable via secure database RPC functions (`match_jobs`) with sub-millisecond similarity retrieval. |
-| **PWA Installability** | Web Manifest + Service Worker | **Standalone App Experience**: Installable as a native desktop or mobile app directly from Chrome/Edge/Safari with branded Marine Glassmorphism theme shell (`#040C12` background, `#0EA5E9` cyan theme). |
+| **Vector Engine** | Supabase `pgvector` (PostgreSQL 15) | **HNSW Cosine Similarity**: 768-dimensional job embeddings queryable via database RPC functions (`match_jobs_for_user`) for cosine similarity retrieval (with deterministic MD5-trigram fallback in `embeddings.py` when running on Render without `GEMINI_API_KEY`). |
+| **Web App Shell** | Web Manifest + `flutter_bootstrap.js` | **Installable Web App**: Installable from Chrome/Edge/Safari with branded Marine Glassmorphism theme shell (`#040C12` background, `#0EA5E9` cyan theme), using standard Flutter bootstrap (`web/index.html`) without a custom Service Worker. |
 
 ### 📲 Progressive Web App (PWA) Installation
 Recruiters and candidates can install JOB SeArCh directly without app store friction:
@@ -266,7 +269,7 @@ Once installed, it runs in a dedicated standalone window with zero browser chrom
 | **Frontend Web** | Flutter Web 3.x, Dart 3, `flutter_bloc`, `google_fonts`, Glassmorphism CSS |
 | **Backend API** | Python 3.12, FastAPI, Uvicorn, SlowAPI, Pydantic |
 | **Database & Vector Tier** | Supabase, PostgreSQL 15, `pgvector`, HNSW Cosine Index |
-| **AI & Embeddings** | FastEmbed (`BAAI/bge-base-en-v1.5`), Google Gemini 2.0 Flash, Groq (`qwen/qwen3.8-27b`) |
+| **AI & Embeddings** | FastEmbed (`BAAI/bge-base-en-v1.5`), Google `gemini-embedding-2` (768d), Google `gemini-3.5-flash-lite`, Groq (`qwen/qwen3.8-27b`) |
 | **Scraping Engine** | BeautifulSoup4, lxml, Requests, Scrapling stealth fetchers |
 | **Testing** | Flutter Test framework, Python `unittest`, FastAPI `TestClient` |
 | **CI/CD** | GitHub Actions, GitHub Pages |

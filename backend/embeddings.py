@@ -8,6 +8,7 @@ Cost: $0 — Gemini embedding API is free up to 1,500 requests/minute.
 """
 
 import hashlib
+import logging
 import math
 import os
 import re
@@ -15,6 +16,12 @@ import time
 from google import genai
 from google.genai import types
 from config import Config
+
+logger = logging.getLogger(__name__)
+
+VALID_EMBEDDING_PROVIDERS = ("gemini", "fastembed", "lightweight", "auto")
+JOB_EMBEDDING_PREFIX = "Represent this job posting for matching against candidate resumes: "
+
 
 
 # ──────────────────────────────────────────
@@ -73,6 +80,39 @@ def _get_gemini_client():
     return _gemini_client
 
 
+def get_embedding_provider() -> str:
+    """Resolve and validate the active 768-dim embedding provider."""
+    env_val = os.getenv("EMBEDDING_PROVIDER")
+    raw = env_val if (env_val is not None and env_val.strip()) else Config.EMBEDDING_PROVIDER
+    provider = (raw or "auto").strip().lower()
+    if provider not in VALID_EMBEDDING_PROVIDERS:
+        raise ValueError(
+            f"Unsupported EMBEDDING_PROVIDER '{provider}'. "
+            f"Expected one of: {', '.join(VALID_EMBEDDING_PROVIDERS)}"
+        )
+    return provider
+
+
+if get_embedding_provider() == "auto":
+    logger.warning(
+        "[Embeddings] EMBEDDING_PROVIDER is set to 'auto'; vector spaces may diverge "
+        "across environments if GEMINI_API_KEY or RENDER changes. Pin "
+        "EMBEDDING_PROVIDER=gemini|fastembed|lightweight in production."
+    )
+
+
+def format_job_for_embedding(
+    title: str = "",
+    company: str = "",
+    description: str = "",
+) -> str:
+    """Build a consistently prefixed job text string for embedding generation."""
+    body = " ".join(
+        part.strip() for part in (title, company, description) if part and part.strip()
+    ).strip()
+    return f"{JOB_EMBEDDING_PREFIX}{body}" if body else ""
+
+
 def _embed_with_gemini(gemini, text: str) -> list[float]:
     """Generate a 768-dim embedding vector via Gemini, preserving pgvector compatibility."""
     result = gemini.models.embed_content(
@@ -85,6 +125,60 @@ def _embed_with_gemini(gemini, text: str) -> list[float]:
     return list(result.embeddings[0].values)
 
 
+def _embed_batch_with_gemini(gemini, texts: list[str]) -> list[list[float]]:
+    """Generate 768-dim embeddings for a chunk of texts in a single Gemini API request."""
+    if not texts:
+        return []
+    # Wrap each text as an explicit Content item so google-genai does not merge a list[str]
+    # into a single multi-part Content for gemini-embedding-2.
+    batch_contents = [
+        types.Content(parts=[types.Part.from_text(text=t)]) for t in texts
+    ]
+    result = gemini.models.embed_content(
+        model=Config.GEMINI_EMBEDDING_MODEL,
+        contents=batch_contents,
+        config=types.EmbedContentConfig(
+            output_dimensionality=Config.EMBEDDING_DIMENSIONS,
+        ),
+    )
+    embeddings = [list(emb.values) for emb in result.embeddings]
+    if len(embeddings) != len(texts):
+        raise RuntimeError(
+            f"Gemini batch embedding count mismatch: expected {len(texts)}, got {len(embeddings)}"
+        )
+    return embeddings
+
+
+def _embed_single_local(text: str, force_lightweight: bool = False) -> list[float]:
+    """Generate a single 768-dim local vector via lightweight hashing or FastEmbed."""
+    if force_lightweight or _is_low_ram_cloud():
+        return _compute_lightweight_vector(text, Config.EMBEDDING_DIMENSIONS)
+    model = _get_fastembed()
+    embeddings = list(model.embed([text[:4000]]))
+    return [float(x) for x in embeddings[0]]
+
+
+def _embed_batch_local(
+    texts: list[str],
+    batch_size: int = 20,
+    force_lightweight: bool = False,
+) -> list[list[float]]:
+    """Generate 768-dim local vectors in batch via lightweight hashing or FastEmbed."""
+    if force_lightweight or _is_low_ram_cloud():
+        all_embeddings = [
+            _compute_lightweight_vector(t or "", Config.EMBEDDING_DIMENSIONS)
+            for t in texts
+        ]
+        print(f"  [Embeddings] ✓ Generated {len(all_embeddings)} lightweight vectors (Low-RAM Cloud)")
+        return all_embeddings
+    model = _get_fastembed()
+    cleaned_texts = [(t[:4000] if t else " ") for t in texts]
+    embeddings = list(model.embed(cleaned_texts, batch_size=batch_size))
+    all_embeddings = [[float(x) for x in emb] for emb in embeddings]
+    print(f"  [Embeddings] ✓ Generated {len(all_embeddings)} vectors via FastEmbed (Local)")
+    return all_embeddings
+
+
 # ──────────────────────────────────────────
 # Single Text → Vector
 # ──────────────────────────────────────────
@@ -92,27 +186,34 @@ def _embed_with_gemini(gemini, text: str) -> list[float]:
 def generate_embedding(text: str) -> list[float]:
     """
     Generate a 768-dimensional embedding vector for a single text.
-    Uses local FastEmbed (BAAI/bge-base-en-v1.5) by default ($0 cost, 0 API keys required).
+    Respects EMBEDDING_PROVIDER (gemini | fastembed | lightweight | auto).
     """
     if not text or not text.strip():
         return [0.0] * Config.EMBEDDING_DIMENSIONS
 
-    # Try Gemini if API key is present
+    provider = get_embedding_provider()
+
+    if provider == "lightweight":
+        return _embed_single_local(text, force_lightweight=True)
+    if provider == "fastembed":
+        model = _get_fastembed()
+        embeddings = list(model.embed([text[:4000]]))
+        return [float(x) for x in embeddings[0]]
+
     gemini = _get_gemini_client()
+    if provider == "gemini":
+        if gemini is None:
+            raise RuntimeError("EMBEDDING_PROVIDER='gemini' requires GEMINI_API_KEY.")
+        return _embed_with_gemini(gemini, text[:8000])
+
+    # Auto mode: try Gemini if API key is present, otherwise local fallback
     if gemini is not None:
         try:
             return _embed_with_gemini(gemini, text[:8000])
         except Exception as e:
             print(f"[Embeddings] Gemini embedding failed, falling back to local FastEmbed: {e}")
 
-    # Avoid loading ~400MB ONNX FastEmbed on 512MB cloud free tiers unless explicitly enabled
-    if _is_low_ram_cloud():
-        return _compute_lightweight_vector(text, Config.EMBEDDING_DIMENSIONS)
-
-    # Primary: FastEmbed local ONNX model (768 dims)
-    model = _get_fastembed()
-    embeddings = list(model.embed([text[:4000]]))
-    return [float(x) for x in embeddings[0]]
+    return _embed_single_local(text)
 
 
 # ──────────────────────────────────────────
@@ -125,79 +226,73 @@ def generate_embeddings_batch(
     delay_between_batches: float = 1.0,
 ) -> list[list[float]]:
     """
-    Generate embeddings for multiple texts with rate limiting.
+    Generate 768-dimensional embeddings for multiple texts.
 
-    The free tier allows 1,500 req/min, so we batch and add a small delay
-    to be safe and avoid hitting limits.
-
-    Args:
-        texts: List of text strings to embed.
-        batch_size: Number of texts to embed per API call.
-        delay_between_batches: Seconds to wait between batches.
-
-    Returns:
-        List of embedding vectors (same order as input texts).
+    Uses chunked Gemini batch API requests (`contents=[Content, ...]`) when Gemini
+    is active, preserving exact ordering and falling back only in `auto` mode.
     """
-    all_embeddings: list[list[float]] = []
-    total = len(texts)
+    if not texts:
+        return []
 
-    # Use lightweight vectors on 512MB cloud tiers or local FastEmbed when Gemini is unset
-    gemini = _get_gemini_client()
-    if gemini is None:
-        if _is_low_ram_cloud():
-            all_embeddings = [
-                _compute_lightweight_vector(t or "", Config.EMBEDDING_DIMENSIONS)
-                for t in texts
-            ]
-            print(f"  [Embeddings] ✓ Generated {len(all_embeddings)} lightweight vectors (Low-RAM Cloud)")
-            return all_embeddings
+    provider = get_embedding_provider()
+
+    if provider == "lightweight":
+        return _embed_batch_local(texts, batch_size=batch_size, force_lightweight=True)
+    if provider == "fastembed":
         model = _get_fastembed()
         cleaned_texts = [(t[:4000] if t else " ") for t in texts]
         embeddings = list(model.embed(cleaned_texts, batch_size=batch_size))
-        all_embeddings = [[float(x) for x in emb] for emb in embeddings]
-        print(f"  [Embeddings] ✓ Generated {len(all_embeddings)} vectors via FastEmbed (Local)")
-        return all_embeddings
+        return [[float(x) for x in emb] for emb in embeddings]
 
-    # Otherwise use Gemini with rate limit pacing, falling back to FastEmbed on failure
-    for i in range(0, total, batch_size):
-        batch = texts[i : i + batch_size]
-        batch_num = (i // batch_size) + 1
-        total_batches = (total + batch_size - 1) // batch_size
+    gemini = _get_gemini_client()
+    if provider == "gemini" and gemini is None:
+        raise RuntimeError("EMBEDDING_PROVIDER='gemini' requires GEMINI_API_KEY.")
+    if gemini is None:
+        return _embed_batch_local(texts, batch_size=batch_size)
+
+    chunk_size = max(1, min(batch_size, 100))
+    all_embeddings: list[list[float]] = []
+    total = len(texts)
+
+    for i in range(0, total, chunk_size):
+        batch = texts[i : i + chunk_size]
+        batch_num = (i // chunk_size) + 1
+        total_batches = (total + chunk_size - 1) // chunk_size
 
         print(
             f"  [Embeddings] Batch {batch_num}/{total_batches} "
             f"({len(batch)} texts)..."
         )
 
-        for text in batch:
+        chunk_vectors: list[list[float] | None] = [None] * len(batch)
+        non_empty_indices: list[int] = []
+        non_empty_texts: list[str] = []
+
+        for idx, text in enumerate(batch):
+            truncated = text[:8000] if text else ""
+            if not truncated.strip():
+                chunk_vectors[idx] = [0.0] * Config.EMBEDDING_DIMENSIONS
+            else:
+                non_empty_indices.append(idx)
+                non_empty_texts.append(truncated)
+
+        if non_empty_texts:
             try:
-                truncated = text[:8000] if text else ""
-                if not truncated.strip():
-                    all_embeddings.append([0.0] * Config.EMBEDDING_DIMENSIONS)
-                    continue
-
-                all_embeddings.append(_embed_with_gemini(gemini, truncated))
-
+                batch_vecs = _embed_batch_with_gemini(gemini, non_empty_texts)
+                for idx, vec in zip(non_empty_indices, batch_vecs):
+                    chunk_vectors[idx] = vec
             except Exception as e:
-                if _is_low_ram_cloud():
-                    print(
-                        f"    [Embeddings] Gemini batch embedding failed ({e}), "
-                        "falling back to lightweight vectors (Low-RAM Cloud)..."
-                    )
-                    return [
-                        _compute_lightweight_vector(t or "", Config.EMBEDDING_DIMENSIONS)
-                        for t in texts
-                    ]
+                if provider == "gemini":
+                    raise
                 print(
                     f"    [Embeddings] Gemini batch embedding failed ({e}), "
-                    "falling back to local FastEmbed for batch..."
+                    "falling back to local embeddings..."
                 )
-                model = _get_fastembed()
-                cleaned_texts = [(t[:4000] if t else " ") for t in texts]
-                embeddings = list(model.embed(cleaned_texts, batch_size=batch_size))
-                return [[float(x) for x in emb] for emb in embeddings]
+                return _embed_batch_local(texts, batch_size=batch_size)
 
-        if i + batch_size < total:
+        all_embeddings.extend(vec for vec in chunk_vectors if vec is not None)
+
+        if i + chunk_size < total and delay_between_batches > 0:
             time.sleep(delay_between_batches)
 
     print(f"  [Embeddings] ✓ Generated {len(all_embeddings)} vectors")
@@ -226,10 +321,7 @@ def embed_job_description(description: str) -> list[float]:
     """
     Generate an optimized embedding for a job description.
     """
-    prefixed = (
-        "Represent this job posting for matching against candidate resumes: "
-        + description
-    )
+    prefixed = format_job_for_embedding(description=description)
     return generate_embedding(prefixed)
 
 

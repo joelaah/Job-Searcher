@@ -6,67 +6,34 @@ skill gap identification, and tailored elevator pitches.
 Cost: $0 — Gemini Flash free tier allows 15 requests/minute.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 import json
-from google import genai
 from config import Config
-
-
-_client = None
-_groq_client = None
+import llm_client
 
 
 def _get_gemini_client():
-    global _client
-    if _client is None and Config.GEMINI_API_KEY:
-        from google import genai
-        _client = genai.Client(api_key=Config.GEMINI_API_KEY)
-    return _client
+    return llm_client.get_gemini_client()
 
 
 def _get_groq_client():
-    global _groq_client
-    if _groq_client is None and Config.GROQ_API_KEY:
-        from groq import Groq
-        _groq_client = Groq(api_key=Config.GROQ_API_KEY)
-    return _groq_client
+    return llm_client.get_groq_client()
 
 
 def _call_llm(prompt: str) -> str:
-    """Call Groq (primary) or Gemini to generate structured fit analysis."""
-    # 1. Try Groq
-    groq = _get_groq_client()
-    if groq is not None:
-        try:
-            resp = groq.chat.completions.create(
-                model=Config.GROQ_MODEL,
-                messages=[
-                    {
-                        "role": "system",
-                        "content": "You are an expert career advisor and job matching AI. Return ONLY a valid JSON object without markdown formatting.",
-                    },
-                    {"role": "user", "content": prompt},
-                ],
-                temperature=0.2,
-                max_tokens=600,
-            )
-            content = resp.choices[0].message.content or ""
-            return content.strip()
-        except Exception as e:
-            print(f"[Scorer] Groq evaluation failed, trying fallback: {e}")
-
-    # 2. Try Gemini
-    gemini = _get_gemini_client()
-    if gemini is not None:
-        try:
-            response = gemini.models.generate_content(
-                model=Config.LLM_MODEL,
-                contents=prompt,
-            )
-            return response.text.strip()
-        except Exception as e:
-            print(f"[Scorer] Gemini evaluation failed: {e}")
-
-    return ""
+    """Call Groq (primary) or Gemini to generate structured JSON fit analysis."""
+    return llm_client.call_llm(
+        prompt,
+        system_prompt=(
+            "You are an expert career advisor and job matching AI. "
+            "Return ONLY a valid JSON object without markdown formatting."
+        ),
+        temperature=0.2,
+        max_tokens=600,
+        json_mode=True,
+        groq_client=_get_groq_client(),
+        gemini_client=_get_gemini_client(),
+    )
 
 
 def score_job_fit(
@@ -157,7 +124,7 @@ def batch_score_jobs(
     max_to_score: int = 10,
 ) -> list[dict]:
     """
-    Score the top N jobs from a vector search result.
+    Score the top N jobs from a vector search result using bounded concurrency.
 
     Only the top matches get LLM scoring (to stay within free tier limits).
     Lower-ranked jobs use the raw cosine similarity as their score.
@@ -168,20 +135,19 @@ def batch_score_jobs(
         max_to_score: Max number of jobs to run through the LLM.
 
     Returns:
-        The same list of jobs, each enriched with scoring fields.
+        The same list of jobs (preserving order), each enriched with scoring fields.
     """
-    import time
+    if not jobs:
+        return []
 
-    scored_jobs = []
-    total_to_score = min(len(jobs), max_to_score)
+    total_to_score = min(len(jobs), max(0, max_to_score))
+    scored_jobs = [dict(raw_job) for raw_job in jobs]
 
-    for i, raw_job in enumerate(jobs):
-        job = dict(raw_job)
-        similarity = job.get("similarity", 0.5)
-
-        if i < max_to_score:
-            print(f"  [LLM] Scoring {i+1}/{total_to_score}: {job.get('title', '')}")
-
+    if total_to_score > 0:
+        def _score_one(idx: int) -> tuple[int, dict]:
+            job = scored_jobs[idx]
+            similarity = job.get("similarity", 0.5)
+            print(f"  [LLM] Scoring {idx + 1}/{total_to_score}: {job.get('title', '')}")
             analysis = score_job_fit(
                 resume_text=resume_text,
                 job_title=job.get("title", ""),
@@ -189,18 +155,16 @@ def batch_score_jobs(
                 job_description=job.get("description", ""),
                 cosine_similarity=similarity,
             )
+            return idx, analysis
 
-            job.update(analysis)
+        max_workers = min(3, total_to_score)
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            for idx, analysis in executor.map(_score_one, range(total_to_score)):
+                scored_jobs[idx].update(analysis)
 
-            # Rate limit pacing only when another LLM call follows and a key is configured
-            if i < total_to_score - 1 and (Config.GROQ_API_KEY or Config.GEMINI_API_KEY):
-                delay = 0.5 if Config.GROQ_API_KEY else 2.0
-                time.sleep(delay)
-        else:
-            # Use fallback for remaining jobs
-            job.update(_fallback_score(similarity))
-
-        scored_jobs.append(job)
+    for idx in range(total_to_score, len(scored_jobs)):
+        similarity = scored_jobs[idx].get("similarity", 0.5)
+        scored_jobs[idx].update(_fallback_score(similarity))
 
     return scored_jobs
 

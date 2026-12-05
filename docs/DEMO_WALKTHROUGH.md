@@ -86,11 +86,11 @@ This guide serves as a **demonstration reel script and feature walkthrough** for
 ```bash
 # 1. Start Python Backend
 cd backend
-python -m unittest test_server.py   # Verify backend health (5/5 tests passing)
+python -m unittest test_server.py   # Verify backend health (20/20 mocked tests passing)
 uvicorn server:app --reload --port 8000
 
 # 2. Start Flutter Web Frontend (in a new terminal)
-flutter test                        # Verify frontend unit/widget tests (10/10 passing)
+flutter test                        # Verify frontend unit/widget tests (33/33 passing)
 flutter run -d chrome --web-port=5000
 ```
 Visit `http://localhost:5000` to interact with the full live application.

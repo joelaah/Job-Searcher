@@ -25,7 +25,7 @@ The 15 agents specialize in distinct phases of the software development lifecycl
 | **Quality Guardian** | Comprehensive unit & integration testing | Prevents test weakening and ensures test suite passage |
 | **Adversarial Red Team**| Edge case stress-testing & boundary failures | Tests negative inputs, malformed URLs, SSRF attempts |
 | **Documentation Pair** | Synchronized README, API specs, and ADR records | Keeps developer documentation in lockstep with code |
-| **Performance Profiler**| Sub-16ms UI frame rate & low API latency | Audits canvas rendering & database query execution |
+| **Performance Profiler**| 60 FPS target UI responsiveness & API latency profiling | Audits canvas rendering & database query execution |
 | **Dependency Auditor**| Python & Flutter package security and versions | Scans for vulnerable dependencies & version skew |
 | **Release Coordinator**| GitHub Pages build artifacts & changelogs | Validates deployment assets and web artifact bundle |
 | **Human Pairing Lead** | Maintains human-in-the-loop oversight & approvals | Ensures autonomous actions always defer to user approval |

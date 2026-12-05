@@ -554,7 +554,7 @@ work_authorization:
         self.assertGreater(dot_match, dot_miss)
 
     def test_gemini_model_config_and_768d_embeddings(self):
-        """Verify active Gemini model IDs and explicit 768-dim output_dimensionality."""
+        """Verify active Gemini model IDs, batched embed_content, and 768-dim output_dimensionality."""
         from config import Config
         import embeddings as emb_mod
 
@@ -563,25 +563,65 @@ work_authorization:
         self.assertEqual(Config.EMBEDDING_DIMENSIONS, 768)
 
         mock_gemini = MagicMock()
-        mock_embedding = MagicMock()
-        mock_embedding.values = [0.01] * 768
-        mock_gemini.models.embed_content.return_value = MagicMock(embeddings=[mock_embedding])
+        emb1 = MagicMock(values=[0.01] * 768)
+        emb2 = MagicMock(values=[0.02] * 768)
+        emb3 = MagicMock(values=[0.03] * 768)
+        mock_gemini.models.embed_content.side_effect = [
+            MagicMock(embeddings=[emb1]),
+            MagicMock(embeddings=[emb2, emb3]),
+        ]
 
-        with patch.object(emb_mod, "_get_gemini_client", return_value=mock_gemini):
+        with patch.dict(os.environ, {"EMBEDDING_PROVIDER": "gemini"}, clear=False), \
+             patch.object(emb_mod, "_get_gemini_client", return_value=mock_gemini):
             single_vec = emb_mod.generate_embedding("Senior Python Backend Engineer")
-            batch_vecs = emb_mod.generate_embeddings_batch(["FastAPI role", "Pgvector role"], delay_between_batches=0)
+            batch_vecs = emb_mod.generate_embeddings_batch(
+                ["FastAPI role", "   ", "Pgvector role"],
+                delay_between_batches=0,
+            )
 
         self.assertEqual(len(single_vec), 768)
-        self.assertEqual(len(batch_vecs), 2)
-        self.assertEqual(len(batch_vecs[0]), 768)
-        self.assertEqual(mock_gemini.models.embed_content.call_count, 3)
+        self.assertEqual(len(batch_vecs), 3)
+        self.assertEqual(batch_vecs[0], [0.02] * 768)
+        self.assertEqual(batch_vecs[1], [0.0] * 768)
+        self.assertEqual(batch_vecs[2], [0.03] * 768)
+        # 1 single call + 1 chunked batch call (not 1 call per text)
+        self.assertEqual(mock_gemini.models.embed_content.call_count, 2)
 
         for call in mock_gemini.models.embed_content.call_args_list:
             self.assertEqual(call.kwargs["model"], "gemini-embedding-2")
             self.assertEqual(call.kwargs["config"].output_dimensionality, 768)
 
+        batch_call_contents = mock_gemini.models.embed_content.call_args_list[1].kwargs["contents"]
+        self.assertEqual(len(batch_call_contents), 2)
+
+    def test_embedding_provider_pinning_and_job_prefix_helper(self):
+        """Verify EMBEDDING_PROVIDER pinning prevents silent vector space drift."""
+        import embeddings as emb_mod
+
+        formatted = emb_mod.format_job_for_embedding(
+            title="Backend Engineer",
+            company="Acme",
+            description="Python FastAPI",
+        )
+        self.assertTrue(formatted.startswith(emb_mod.JOB_EMBEDDING_PREFIX))
+        self.assertIn("Backend Engineer Acme Python FastAPI", formatted)
+
+        with patch.dict(os.environ, {"EMBEDDING_PROVIDER": "gemini"}, clear=False), \
+             patch.object(emb_mod, "_get_gemini_client", return_value=None):
+            with self.assertRaises(RuntimeError):
+                emb_mod.generate_embedding("Python engineer")
+
+        with patch.dict(os.environ, {"EMBEDDING_PROVIDER": "lightweight"}, clear=False), \
+             patch.object(emb_mod, "_get_fastembed", side_effect=AssertionError("Must not load FastEmbed")):
+            vec = emb_mod.generate_embedding("Python engineer")
+        self.assertEqual(len(vec), 768)
+
+        with patch.dict(os.environ, {"EMBEDDING_PROVIDER": "invalid_provider"}, clear=False):
+            with self.assertRaises(ValueError):
+                emb_mod.get_embedding_provider()
+
     def test_scorer_uses_active_gemini_llm_model(self):
-        """Verify scorer._call_llm falls back to gemini-3.5-flash-lite when Groq is unavailable."""
+        """Verify scorer._call_llm falls back to gemini-3.5-flash-lite with JSON mode."""
         import scorer
 
         mock_gemini = MagicMock()
@@ -592,10 +632,173 @@ work_authorization:
             raw = scorer._call_llm("Evaluate resume fit")
 
         self.assertEqual(raw, '{"match_score": 88}')
-        mock_gemini.models.generate_content.assert_called_once_with(
-            model="gemini-3.5-flash-lite",
-            contents="Evaluate resume fit",
-        )
+        mock_gemini.models.generate_content.assert_called_once()
+        call_kwargs = mock_gemini.models.generate_content.call_args.kwargs
+        self.assertEqual(call_kwargs["model"], "gemini-3.5-flash-lite")
+        self.assertEqual(call_kwargs["contents"], "Evaluate resume fit")
+        self.assertEqual(call_kwargs["config"].response_mime_type, "application/json")
+
+    def test_llm_client_handles_none_text_and_429_retries(self):
+        """Verify None Gemini response.text never raises AttributeError and 429 retries work."""
+        import llm_client
+        import scorer
+
+        mock_gemini = MagicMock()
+        mock_gemini.models.generate_content.return_value = MagicMock(text=None)
+
+        with patch.object(scorer, "_get_groq_client", return_value=None), \
+             patch.object(scorer, "_get_gemini_client", return_value=mock_gemini):
+            raw = scorer._call_llm("Evaluate resume fit")
+            fit = scorer.score_job_fit("Python resume", "SWE", "Acme", "FastAPI", 0.72)
+
+        self.assertEqual(raw, "")
+        self.assertEqual(fit["match_score"], 72)
+
+        rate_limit_err = RuntimeError("429 Too Many Requests")
+        mock_gemini_retry = MagicMock()
+        mock_gemini_retry.models.generate_content.side_effect = [
+            rate_limit_err,
+            MagicMock(text="Recovered answer"),
+        ]
+        with patch("llm_client.time.sleep") as mock_sleep:
+            out = llm_client.call_llm(
+                "Question?",
+                groq_client=None,
+                gemini_client=mock_gemini_retry,
+                max_retries=2,
+                base_delay=0.1,
+            )
+        self.assertEqual(out, "Recovered answer")
+        self.assertEqual(mock_gemini_retry.models.generate_content.call_count, 2)
+        mock_sleep.assert_called_once_with(0.1)
+
+    def test_batch_score_jobs_bounded_concurrency_and_order(self):
+        """Verify batch_score_jobs runs up to 3 concurrent workers and preserves input order."""
+        import threading
+        import time
+        import scorer
+
+        lock = threading.Lock()
+        active = 0
+        max_seen = 0
+
+        def fake_score_fit(resume_text, job_title, job_company, job_description, cosine_similarity):
+            nonlocal active, max_seen
+            with lock:
+                active += 1
+                max_seen = max(max_seen, active)
+            time.sleep(0.03)
+            with lock:
+                active -= 1
+            return {
+                "match_score": int(cosine_similarity * 100),
+                "why_it_fits": [f"Fit for {job_title}"],
+                "skill_gaps": [],
+                "tailored_pitch": f"Pitch {job_title}",
+                "recruiter_message": "Msg",
+            }
+
+        jobs = [
+            {"id": f"j-{i}", "title": f"Role {i}", "company": "Co", "description": "Desc", "similarity": 0.9 - i * 0.1}
+            for i in range(6)
+        ]
+
+        with patch.object(scorer, "score_job_fit", side_effect=fake_score_fit):
+            results = scorer.batch_score_jobs("Resume", jobs, max_to_score=4)
+
+        self.assertEqual([r["id"] for r in results], [f"j-{i}" for i in range(6)])
+        self.assertLessEqual(max_seen, 3)
+        self.assertGreaterEqual(max_seen, 2)
+        self.assertEqual(results[0]["tailored_pitch"], "Pitch Role 0")
+        self.assertEqual(results[3]["tailored_pitch"], "Pitch Role 3")
+        # Items >= max_to_score use fallback scoring without LLM calls
+        self.assertEqual(results[4]["tailored_pitch"], "")
+        self.assertEqual(results[5]["tailored_pitch"], "")
+
+    def test_ssrf_blocking_on_auto_apply_and_email_apply(self):
+        """Verify /api/auto-apply and /api/email/apply reject unsafe local/metadata URLs with 400."""
+        unsafe_urls = [
+            "http://127.0.0.1:8000/admin",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://192.168.1.50/internal",
+        ]
+        with patch("auto_applier.engine.run_auto_apply", side_effect=AssertionError("Must not launch Playwright on unsafe URL")):
+            for url in unsafe_urls:
+                resp_auto = self.client.post("/api/auto-apply", json={"job_url": url})
+                self.assertEqual(resp_auto.status_code, 400)
+                self.assertIn("Restricted or invalid target URL", resp_auto.json()["detail"])
+
+                resp_email = self.client.post("/api/email/apply", json={"job_url": url})
+                self.assertEqual(resp_email.status_code, 400)
+                self.assertIn("Restricted or invalid target URL", resp_email.json()["detail"])
+
+    def test_screenshot_blocks_sibling_directory_prefix_bypass(self):
+        """Verify get_screenshot rejects sibling directories sharing the apply_screenshots prefix."""
+        from fastapi import HTTPException
+        import server as srv
+
+        backend_dir = os.path.dirname(os.path.abspath(__file__))
+        sibling_dir = os.path.join(backend_dir, "apply_screenshots_evil")
+        os.makedirs(sibling_dir, exist_ok=True)
+        evil_file = os.path.join(sibling_dir, "secret.png")
+        try:
+            with open(evil_file, "wb") as f:
+                f.write(b"fake-png")
+
+            with self.assertRaises(HTTPException) as ctx:
+                srv.get_screenshot(os.path.join("..", "apply_screenshots_evil", "secret.png"))
+            self.assertEqual(ctx.exception.status_code, 403)
+        finally:
+            if os.path.exists(evil_file):
+                os.remove(evil_file)
+            if os.path.isdir(sibling_dir):
+                os.rmdir(sibling_dir)
+
+    def test_api_auth_token_enforcement(self):
+        """Verify API_AUTH_TOKEN protects sensitive endpoints when set while exempting /api/health and OPTIONS."""
+        # Unset -> open in local dev mode
+        with patch.dict(os.environ, {"API_AUTH_TOKEN": ""}, clear=False):
+            open_resp = self.client.get("/api/profile/status")
+            self.assertEqual(open_resp.status_code, 200)
+
+        # Set -> enforced via Bearer or X-API-Key, except /api/health and OPTIONS preflight
+        with patch.dict(os.environ, {"API_AUTH_TOKEN": "super-secret-token"}, clear=False):
+            self.assertEqual(self.client.get("/api/health").status_code, 200)
+
+            preflight = self.client.options(
+                "/api/scrape-url",
+                headers={
+                    "Origin": "https://joelaah.github.io",
+                    "Access-Control-Request-Method": "POST",
+                },
+            )
+            self.assertEqual(preflight.status_code, 200)
+
+            for method, path, body in (
+                ("GET", "/api/profile/status", None),
+                ("GET", "/api/email/status", None),
+                ("POST", "/api/auto-apply", {"job_url": "https://example.com/jobs/1"}),
+                ("POST", "/api/scrape-url", {"url": "https://example.com/careers"}),
+            ):
+                unauth = self.client.request(method, path, json=body)
+                self.assertEqual(unauth.status_code, 401, f"Expected 401 for unauthenticated {path}")
+
+                wrong = self.client.request(
+                    method, path, json=body, headers={"Authorization": "Bearer wrong-token"}
+                )
+                self.assertEqual(wrong.status_code, 401, f"Expected 401 for wrong token on {path}")
+
+            bearer_ok = self.client.get(
+                "/api/profile/status",
+                headers={"Authorization": "Bearer super-secret-token"},
+            )
+            self.assertEqual(bearer_ok.status_code, 200)
+
+            apikey_ok = self.client.get(
+                "/api/email/status",
+                headers={"X-API-Key": "super-secret-token"},
+            )
+            self.assertEqual(apikey_ok.status_code, 200)
 
 
 if __name__ == "__main__":

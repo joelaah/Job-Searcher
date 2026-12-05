@@ -13,8 +13,8 @@ Decouple client-side interactive exploration from the backend vector retrieval p
    - Renders the 2D Latent Space Constellation to visualize spatial affinity clusters without requiring live remote vector calls on every frame.
 2. **Backend (Python FastAPI + Supabase)**:
    - Houses the dense 768-dimensional embedding model (FastEmbed `BAAI/bge-base-en-v1.5`) and Supabase PostgreSQL `pgvector` HNSW index.
-   - Executes dense vector matching RPC (`match_jobs`) during heavy scrape/ingestion batch jobs or dedicated synchronization tasks.
+   - Executes dense vector matching RPC (`match_jobs_for_user`) during heavy scrape/ingestion batch jobs or dedicated synchronization tasks.
 
 ## Consequences
-- **Positive**: Sub-16ms instantaneous UI responsiveness on all platforms; zero API thrashing or unnecessary LLM/embedding inference costs.
+- **Positive**: Avoids remote HTTP/pgvector roundtrips during UI interactions; zero API thrashing or unnecessary LLM/embedding inference costs.
 - **Negative**: Client state and backend vector representations are synchronized asynchronously rather than synchronously in-memory.

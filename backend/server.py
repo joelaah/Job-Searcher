@@ -4,11 +4,12 @@ Provides REST endpoints for live job scraping, custom URL crawling,
 auto-apply engine, and zero-knowledge local client automation support.
 """
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, HttpUrl
 from typing import List, Optional
+import hmac
 import math
 import uvicorn
 import os
@@ -19,6 +20,7 @@ from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
+from config import Config
 from scraper import scrape_custom_url, scrape_all_sources, ScrapedJob, is_safe_url
 import embeddings
 import scorer
@@ -144,6 +146,55 @@ def _build_resume_from_profile() -> str:
     return "\n".join(p.strip() for p in parts if p and p.strip())
 
 
+def _get_configured_api_token() -> str:
+    """Return configured API_AUTH_TOKEN from environment or Config (empty disables auth)."""
+    env_val = os.getenv("API_AUTH_TOKEN")
+    if env_val is not None:
+        return env_val.strip()
+    return (Config.API_AUTH_TOKEN or "").strip()
+
+
+def require_api_auth(request: Request) -> None:
+    """Enforce Bearer or X-API-Key auth on sensitive endpoints when API_AUTH_TOKEN is set."""
+    if request.method == "OPTIONS" or request.url.path in ("/health", "/api/health"):
+        return
+
+    expected = _get_configured_api_token()
+    if not expected:
+        return
+
+    provided = (request.headers.get("x-api-key") or "").strip()
+    if not provided:
+        auth_header = (request.headers.get("authorization") or "").strip()
+        if auth_header.lower().startswith("bearer "):
+            provided = auth_header[7:].strip()
+
+    if not provided or not hmac.compare_digest(provided, expected):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or missing API authentication token.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
+def _validate_public_url(
+    raw_url: str | None,
+    min_len: int = 4,
+    empty_detail: str = "A valid URL is required.",
+) -> str:
+    """Normalize and validate that a user-supplied URL is safe against SSRF."""
+    clean_url = raw_url.strip() if raw_url else ""
+    if not clean_url or len(clean_url) < min_len:
+        raise HTTPException(status_code=400, detail=empty_detail)
+
+    if not is_safe_url(clean_url):
+        raise HTTPException(
+            status_code=400,
+            detail="Restricted or invalid target URL. Only public HTTP/HTTPS URLs are allowed (SSRF protection).",
+        )
+    return clean_url
+
+
 @app.get("/api/health")
 @limiter.limit("60/minute")
 def health_check(request: Request):
@@ -187,8 +238,11 @@ def api_score_jobs(request: Request, payload: ScoreJobsRequest):
         }
 
     job_texts = [
-        "Represent this job posting for matching against candidate resumes: "
-        + " ".join(part for part in (j.title, j.company or "", j.description or "") if part).strip()
+        embeddings.format_job_for_embedding(
+            title=j.title,
+            company=j.company or "",
+            description=j.description or "",
+        )
         for j in payload.jobs
     ]
 
@@ -240,9 +294,15 @@ def api_score_jobs(request: Request, payload: ScoreJobsRequest):
         for item in scored
     ]
 
+    provider = embeddings.get_embedding_provider()
     scoring_mode = (
         "llm_plus_lightweight_similarity"
-        if embeddings._is_low_ram_cloud() and embeddings._get_gemini_client() is None
+        if provider == "lightweight"
+        or (
+            provider == "auto"
+            and embeddings._is_low_ram_cloud()
+            and embeddings._get_gemini_client() is None
+        )
         else "llm_plus_embeddings"
     )
 
@@ -252,18 +312,10 @@ def api_score_jobs(request: Request, payload: ScoreJobsRequest):
     }
 
 
-@app.post("/api/scrape-url")
+@app.post("/api/scrape-url", dependencies=[Depends(require_api_auth)])
 @limiter.limit("10/minute")
 def api_scrape_url(request: Request, payload: ScrapeUrlRequest):
-    clean_url = payload.url.strip() if payload.url else ""
-    if not clean_url or len(clean_url) < 4:
-        raise HTTPException(status_code=400, detail="A valid URL is required.")
-
-    if not is_safe_url(clean_url):
-        raise HTTPException(
-            status_code=400,
-            detail="Restricted or invalid target URL. Only public HTTP/HTTPS URLs are allowed (SSRF protection).",
-        )
+    clean_url = _validate_public_url(payload.url, min_len=4, empty_detail="A valid URL is required.")
 
     try:
         jobs: List[ScrapedJob] = scrape_custom_url(
@@ -304,7 +356,7 @@ def api_scrape_all(request: Request):
 # ═══════════════════════════════════════════════════
 
 
-@app.post("/api/auto-apply")
+@app.post("/api/auto-apply", dependencies=[Depends(require_api_auth)])
 @limiter.limit("5/minute")
 def api_auto_apply(request: Request, payload: AutoApplyRequest):
     """
@@ -316,9 +368,9 @@ def api_auto_apply(request: Request, payload: AutoApplyRequest):
     
     DOES NOT SUBMIT — the user always reviews first.
     """
-    clean_url = payload.job_url.strip() if payload.job_url else ""
-    if not clean_url or len(clean_url) < 10:
-        raise HTTPException(status_code=400, detail="A valid job URL is required.")
+    clean_url = _validate_public_url(
+        payload.job_url, min_len=10, empty_detail="A valid job URL is required."
+    )
 
     try:
         from auto_applier.engine import run_auto_apply, detect_ats_type
@@ -353,25 +405,33 @@ def api_auto_apply(request: Request, payload: AutoApplyRequest):
         )
 
 
-@app.get("/api/auto-apply/screenshot/{filename}")
+@app.get("/api/auto-apply/screenshot/{filename}", dependencies=[Depends(require_api_auth)])
 def get_screenshot(filename: str):
     """Serve a verification screenshot from the auto-apply engine."""
     screenshot_dir = os.path.join(os.path.dirname(__file__), "apply_screenshots")
     filepath = os.path.join(screenshot_dir, filename)
 
-    if not os.path.exists(filepath):
-        raise HTTPException(status_code=404, detail="Screenshot not found.")
-
-    # Prevent path traversal
-    real_path = os.path.realpath(filepath)
+    # Prevent path traversal and sibling-directory prefix bypasses
     real_dir = os.path.realpath(screenshot_dir)
-    if not real_path.startswith(real_dir):
+    real_path = os.path.realpath(filepath)
+    try:
+        is_within = (
+            os.path.commonpath([real_dir, real_path]) == real_dir
+            and real_path != real_dir
+        )
+    except ValueError:
+        is_within = False
+
+    if not is_within:
         raise HTTPException(status_code=403, detail="Access denied.")
 
-    return FileResponse(filepath, media_type="image/png")
+    if not os.path.isfile(real_path):
+        raise HTTPException(status_code=404, detail="Screenshot not found.")
+
+    return FileResponse(real_path, media_type="image/png")
 
 
-@app.get("/api/profile/status")
+@app.get("/api/profile/status", dependencies=[Depends(require_api_auth)])
 @limiter.limit("30/minute")
 def profile_status(request: Request):
     """Check if the candidate profile is configured."""
@@ -394,7 +454,7 @@ def profile_status(request: Request):
         }
 
 
-@app.get("/api/email/status")
+@app.get("/api/email/status", dependencies=[Depends(require_api_auth)])
 @limiter.limit("30/minute")
 def email_status(request: Request):
     """Check configuration and health of email job copilot."""
@@ -426,7 +486,7 @@ class EmailScanRequest(BaseModel):
     fit_threshold: Optional[int] = 75
 
 
-@app.post("/api/email/scan")
+@app.post("/api/email/scan", dependencies=[Depends(require_api_auth)])
 @limiter.limit("10/minute")
 def email_scan(request: Request, payload: EmailScanRequest):
     """Scan inbox or run simulation to process emails, notify on recruiters, and extract jobs."""
@@ -458,7 +518,7 @@ def email_scan(request: Request, payload: EmailScanRequest):
         raise HTTPException(status_code=500, detail=f"Email scan failed: {str(e)}")
 
 
-@app.get("/api/email/notifications")
+@app.get("/api/email/notifications", dependencies=[Depends(require_api_auth)])
 @limiter.limit("60/minute")
 def email_notifications(request: Request):
     """Retrieve notifications triggered by recruiter outreach, interview invites, and high-fit jobs."""
@@ -472,7 +532,7 @@ def email_notifications(request: Request):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.get("/api/email/jobs")
+@app.get("/api/email/jobs", dependencies=[Depends(require_api_auth)])
 @limiter.limit("60/minute")
 def email_jobs(request: Request):
     """Retrieve actionable jobs extracted from emails."""
@@ -493,16 +553,19 @@ class EmailApplyRequest(BaseModel):
     job_description: Optional[str] = ""
 
 
-@app.post("/api/email/apply")
+@app.post("/api/email/apply", dependencies=[Depends(require_api_auth)])
 @limiter.limit("10/minute")
 def email_apply(request: Request, payload: EmailApplyRequest):
     """Trigger auto-apply directly for a high-fit job extracted from email."""
+    clean_url = _validate_public_url(
+        payload.job_url, min_len=10, empty_detail="A valid job URL is required."
+    )
     try:
         from candidate_profile import load_profile
         from auto_applier.engine import run_auto_apply
         profile = load_profile()
         result = run_auto_apply(
-            job_url=payload.job_url,
+            job_url=clean_url,
             job_title=payload.job_title or "",
             job_company=payload.job_company or "",
             job_description=payload.job_description or "",

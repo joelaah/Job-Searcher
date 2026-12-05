@@ -89,6 +89,7 @@ joel_*.json
 *.pdf
 
 # Interview Preparation, LeetCode Roadmaps & Study Plans
+interview_prep/
 INTERVIEW_PREP_PLAN.*
 30_DAY_LEETCODE_PYTHON_ROADMAP.md
 *INTERVIEW_PREP*.md
@@ -146,3 +147,4 @@ candidate_profile.yaml
 **/candidate_profile.yaml
 !candidate_profile.example.yaml
 !**/candidate_profile.example.yaml
+tools/

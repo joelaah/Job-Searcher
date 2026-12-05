@@ -22,8 +22,8 @@ flowchart TB
     subgraph Backend["FastAPI Microservice (Python 3.12)"]
         GATEWAY["API Gateway + SlowAPI Rate Limiter\n(CORS, Throttling, Request Guard)"]
         SCRAPERS["Multi-Source ATS Scraper Fleet\n(Ashby, Greenhouse, Lever, Custom URL)"]
-        EMBED["FastEmbed Pipeline\n(768-dim BAAI/bge-base-en-v1.5)"]
-        REASONER["LLM Reranker & Pitch Synthesizer\n(Gemini 2.0 Flash / Groq Qwen)"]
+        EMBED["Embedding Pipeline\n(768-dim FastEmbed / Gemini Embedding 2)"]
+        REASONER["LLM Reranker & Pitch Synthesizer\n(Gemini 3.5 Flash-Lite / Groq Qwen)"]
         
         GATEWAY --> SCRAPERS
         SCRAPERS --> EMBED
@@ -33,8 +33,8 @@ flowchart TB
     subgraph Database["Supabase Cloud Infrastructure"]
         PG["PostgreSQL 15 Database"]
         PGVEC["pgvector Extension\n(HNSW Cosine Similarity Index)"]
-        RPC["match_jobs() Vector RPC Function"]
-        TELEMETRY["Market Telemetry & Feedback Logs"]
+        RPC["match_jobs_for_user() Vector RPC Function"]
+        TELEMETRY["user_profiles & user_job_interactions"]
         
         PG --- PGVEC
         PGVEC --- RPC
@@ -102,11 +102,10 @@ Every job posting title, description, and qualification set is stripped of HTML 
 3. **Similarity Calculation**:
    $$\text{Cosine Similarity} = \frac{\mathbf{u} \cdot \mathbf{v}}{\|\mathbf{u}\|_2 \|\mathbf{v}\|_2}$$
 
-### 2.2 Adaptive Reinforcement Learning Loop
-User interactions continuously update candidate steering preferences:
-- **Save Event**: Boosts the weight of the job's domain tags and company archetype by $+0.15$.
-- **Apply Event**: Strengthens technical stack affinity by $+0.30$.
-- **Dismiss Event**: Deducts $-0.40$ from matching cluster keywords, effectively penalizing irrelevant roles in future vector search queries.
+### 2.2 Adaptive Learning Feedback State
+User interactions update client-side UI preference hints (`learnedPreferences` and `vectorShiftMagnitude` in `lib/bloc/job_bloc.dart`):
+- **Save / Apply Event (`_learnFromPositive`)**: Records learned tag/company affinity in `learnedPreferences` (capped at 5 recent entries) and increments `vectorShiftMagnitude` by `+0.05` (clamped `[0.0, 1.0]`).
+- **Dismiss Event (`_learnFromNegative`)**: Records a down-weighted title pattern in `learnedPreferences` and increments `vectorShiftMagnitude` by `+0.03` (clamped `[0.0, 1.0]`).
 
 ---
 

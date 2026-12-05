@@ -5,6 +5,7 @@ The **JOB SeArCh** backend service is a high-performance Python 3.12 FastAPI mic
 - **Base URL (Local)**: `http://localhost:8000`
 - **Interactive Documentation**: Swagger UI at `http://localhost:8000/docs`, ReDoc at `http://localhost:8000/redoc`
 - **Rate Limiting**: Managed via `slowapi` based on client IP.
+- **Authentication Limitation**: Sensitive endpoints (`/api/profile/status`, `/api/email/*`, `/api/scrape-url`, `/api/auto-apply`) enforce `Authorization: Bearer <token>` or `X-API-Key` when `API_AUTH_TOKEN` is configured; when unset (local single-user mode), endpoints remain open.
 
 ---
 
@@ -13,8 +14,17 @@ The **JOB SeArCh** backend service is a high-performance Python 3.12 FastAPI mic
 | Method | Endpoint | Rate Limit | Purpose |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/health` | 60/min | System and scraper health telemetry |
+| `POST` | `/api/score-jobs` | 20/min | Semantic cosine similarity + Groq/Gemini LLM fit scoring |
 | `POST` | `/api/scrape-url` | 10/min | Live headless extraction from an arbitrary careers URL |
 | `POST` | `/api/scrape-all` | 2/hour | Batch synchronization across Greenhouse, Lever, and Ashby boards |
+| `POST` | `/api/auto-apply` | 5/min | Playwright stealth form pre-filler (human-in-the-loop, never submits) |
+| `GET` | `/api/auto-apply/screenshot/{filename}` | 120/min (default) | Serves verification PNG screenshot from `apply_screenshots/` |
+| `GET` | `/api/profile/status` | 30/min | Local candidate profile configuration status |
+| `GET` | `/api/email/status` | 30/min | Email copilot configuration and unread notification counts |
+| `POST` | `/api/email/scan` | 10/min | Scan inbox or run simulation for recruiter/job extraction |
+| `GET` | `/api/email/notifications` | 60/min | Retrieve email copilot notifications |
+| `GET` | `/api/email/jobs` | 60/min | Retrieve actionable jobs extracted from emails |
+| `POST` | `/api/email/apply` | 10/min | Trigger Playwright auto-apply for an email-extracted job |
 
 ---
 
@@ -121,6 +131,23 @@ Initiates a batch synchronization across all configured ATS targets (Greenhouse,
   "jobs": [...]
 }
 ```
+
+---
+
+## 4. Semantic & LLM Job Scoring
+
+### `POST /api/score-jobs` (20/min)
+Computes 768-dim embeddings (`embeddings.py`, configurable via `EMBEDDING_PROVIDER=gemini|fastembed|lightweight|auto` with `gemini-embedding-2` truncated via `output_dimensionality=768`, falling back to MD5-trigram `_compute_lightweight_vector` in `auto` mode when `RENDER=true` without `GEMINI_API_KEY`) and runs `scorer.batch_score_jobs` (up to `max_to_score` capped at 15, bounded concurrency) using Groq (`qwen/qwen3.8-27b`) / Gemini (`gemini-3.5-flash-lite`).
+
+---
+
+## 5. Auto-Apply & Candidate Profile Endpoints
+
+### `POST /api/auto-apply` (5/min)
+Launches a local Playwright Chromium browser via `auto_applier.engine.run_auto_apply`, detects the ATS type, fills fields from `candidate_profile.yaml`, and captures a verification screenshot without clicking Submit. *(Note: Playwright Chromium is intended for local desktop/Docker execution rather than 512MB Render Free.)*
+
+### `GET /api/profile/status` (30/min)
+Returns whether `candidate_profile.yaml` is configured along with `fields_filled` and `total_fields`.
 
 ---
 
