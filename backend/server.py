@@ -215,7 +215,7 @@ def health_check(request: Request):
     }
 
 
-@app.post("/api/score-jobs")
+@app.post("/api/score-jobs", dependencies=[Depends(require_api_auth)])
 @limiter.limit("20/minute")
 def api_score_jobs(request: Request, payload: ScoreJobsRequest):
     """Score scraped jobs using semantic embeddings + Groq/Gemini LLM analysis."""
@@ -317,9 +317,11 @@ def api_score_jobs(request: Request, payload: ScoreJobsRequest):
 def api_scrape_url(request: Request, payload: ScrapeUrlRequest):
     clean_url = _validate_public_url(payload.url, min_len=4, empty_detail="A valid URL is required.")
 
+    max_jobs = max(1, min(200, int(payload.max_jobs if payload.max_jobs is not None else 50)))
+
     try:
         jobs: List[ScrapedJob] = scrape_custom_url(
-            url=clean_url, max_jobs=payload.max_jobs or 50
+            url=clean_url, max_jobs=max_jobs
         )
         return {
             "status": "success",
@@ -335,7 +337,7 @@ def api_scrape_url(request: Request, payload: ScrapeUrlRequest):
         )
 
 
-@app.post("/api/scrape-all")
+@app.post("/api/scrape-all", dependencies=[Depends(require_api_auth)])
 @limiter.limit("2/hour")
 def api_scrape_all(request: Request):
     try:
