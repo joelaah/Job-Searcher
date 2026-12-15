@@ -164,7 +164,7 @@ class JobBloc extends Bloc<JobEvent, JobState> {
                 'max_to_score': jobsToScore.length,
               }),
             )
-            .timeout(const Duration(seconds: 20));
+            .timeout(const Duration(seconds: 45));
 
         if (response.statusCode == 200) {
           final decoded = jsonDecode(response.body);
@@ -234,7 +234,14 @@ class JobBloc extends Bloc<JobEvent, JobState> {
 
     if (newScoredJobs.isEmpty) return;
     final combined = [...newScoredJobs, ...currentState.allJobs];
-    emit(currentState.copyWith(allJobs: combined));
+    final fallbackNotice = (backendAttempted && !backendReachable)
+        ? 'Python AI backend unavailable or timed out — scored ${newScoredJobs.length} job(s) using offline keyword fallback.'
+        : null;
+    emit(currentState.copyWith(
+      allJobs: combined,
+      scoringNotice: fallbackNotice,
+      clearScoringNotice: fallbackNotice == null,
+    ));
   }
 
   String _buildCandidateResumeText(JobState currentState) {
@@ -740,7 +747,27 @@ class JobBloc extends Bloc<JobEvent, JobState> {
     updatedPreferences.insert(0, newInsight);
     if (updatedPreferences.length > 6) updatedPreferences.removeLast();
 
+    final detectedRolesLower = detectedRoles.map((r) => r.toLowerCase()).toList();
+    final rescoredJobs = state.allJobs.map((job) {
+      final keyword = _computeKeywordScore(
+        job: job,
+        userSkills: skillsLower,
+        userRoles: detectedRolesLower,
+      );
+      final baseWhy = job.whyItFits
+          .where((w) => !w.startsWith('[CV Re-scored:'))
+          .toList();
+      final cvTag = keyword.matchedSkills.isNotEmpty
+          ? '[CV Re-scored: matched ${keyword.matchedSkills.take(3).join(', ')}]'
+          : '[CV Re-scored: against "${event.fileName}"]';
+      return job.copyWith(
+        matchScore: keyword.score,
+        whyItFits: [cvTag, ...baseWhy],
+      );
+    }).toList();
+
     emit(state.copyWith(
+      allJobs: rescoredJobs,
       targetRoles: detectedRoles,
       selectedDomains: domains,
       selectedCompanyStages: stages,

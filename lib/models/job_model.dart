@@ -51,6 +51,8 @@ class JobModel {
   }
 
   JobModel copyWith({
+    int? matchScore,
+    List<String>? whyItFits,
     bool? isSaved,
     bool? isApplied,
     bool? isDismissed,
@@ -66,8 +68,8 @@ class JobModel {
       salaryMax: salaryMax,
       currency: currency,
       tags: tags,
-      matchScore: matchScore,
-      whyItFits: whyItFits,
+      matchScore: matchScore ?? this.matchScore,
+      whyItFits: whyItFits ?? this.whyItFits,
       skillGaps: skillGaps,
       tailoredPitch: tailoredPitch,
       recruiterMessage: recruiterMessage,

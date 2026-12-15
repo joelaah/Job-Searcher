@@ -251,6 +251,59 @@ void main() {
       // Both the concurrent state change AND the newly scored job must exist
       expect(bloc.state.searchQuery, 'Flutter');
       expect(bloc.state.allJobs.any((j) => j.id == 'scraped_async_1'), isTrue);
+      expect(bloc.state.scoringNotice, isNull);
+    });
+
+    test('sets scoringNotice when backend falls back to offline scoring', () async {
+      final mockClient = MockClient((request) async {
+        return http.Response('Service Unavailable', 503);
+      });
+
+      final bloc = JobBloc(
+        persistence: persistence,
+        httpClient: mockClient,
+        isHttpsWebOriginOverride: false,
+      );
+      addTearDown(bloc.close);
+
+      bloc.add(AddScrapedJobs([_makeScrapedJob(id: 'scraped_fallback_notice')]));
+      await pumpEventQueue();
+
+      expect(bloc.state.scoringNotice, isNotNull);
+      expect(bloc.state.scoringNotice, contains('offline keyword fallback'));
+    });
+
+    test('re-scores existing jobs when ResumeUploaded is dispatched', () async {
+      final bloc = JobBloc(
+        persistence: persistence,
+        httpClient: MockClient((_) async => http.Response('{}', 200)),
+        isHttpsWebOriginOverride: false,
+      );
+      addTearDown(bloc.close);
+
+      final beforeScores = {
+        for (final job in bloc.state.allJobs) job.id: job.matchScore,
+      };
+
+      bloc.add(
+        ResumeUploaded(
+          fileName: 'python_backend_cv.txt',
+          summary: 'Senior Backend & Systems Engineer with Python, FastAPI, PostgreSQL, Docker.',
+          skills: ['Python', 'FastAPI', 'PostgreSQL', 'Docker'],
+        ),
+      );
+      await pumpEventQueue();
+
+      final anyChanged = bloc.state.allJobs.any(
+        (job) => job.matchScore != beforeScores[job.id],
+      );
+      expect(anyChanged, isTrue);
+      expect(
+        bloc.state.allJobs.every(
+          (job) => job.whyItFits.any((w) => w.startsWith('[CV Re-scored:')),
+        ),
+        isTrue,
+      );
     });
   });
 }

@@ -64,6 +64,7 @@ class JobState {
   final List<String> targetRoles; // Freeform custom roles, e.g. ['Full-Stack Developer', 'DevOps Intern']
   final List<LocalCredential> localCredentials; // Zero-knowledge client-only credentials
   final Map<String, AutoApplyStatus> autoApplyStatuses; // Track auto-apply progress per job
+  final String? scoringNotice; // User-facing notice when backend scoring falls back
 
   const JobState({
     required this.userProfile,
@@ -86,6 +87,7 @@ class JobState {
     this.targetRoles = const ['Full-Stack Developer', 'Mobile & Systems Engineer'],
     this.localCredentials = const [],
     this.autoApplyStatuses = const {},
+    this.scoringNotice,
   });
 
   // ── Steered Match Calculation (Universal Roles & Experience Spectrum) ──
@@ -259,6 +261,8 @@ class JobState {
     List<String>? targetRoles,
     List<LocalCredential>? localCredentials,
     Map<String, AutoApplyStatus>? autoApplyStatuses,
+    String? scoringNotice,
+    bool clearScoringNotice = false,
   }) {
     return JobState(
       userProfile: userProfile ?? this.userProfile,
@@ -281,6 +285,7 @@ class JobState {
       targetRoles: targetRoles ?? this.targetRoles,
       localCredentials: localCredentials ?? this.localCredentials,
       autoApplyStatuses: autoApplyStatuses ?? this.autoApplyStatuses,
+      scoringNotice: clearScoringNotice ? null : (scoringNotice ?? this.scoringNotice),
     );
   }
 }

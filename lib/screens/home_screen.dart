@@ -20,7 +20,20 @@ class HomeScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return BlocBuilder<JobBloc, JobState>(
+    return BlocConsumer<JobBloc, JobState>(
+      listenWhen: (previous, current) =>
+          current.scoringNotice != null &&
+          current.scoringNotice != previous.scoringNotice,
+      listener: (context, state) {
+        final notice = state.scoringNotice;
+        if (notice == null || notice.isEmpty) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(notice),
+            backgroundColor: AppColors.matchMedium,
+          ),
+        );
+      },
       builder: (context, state) {
         final filteredJobs = state.filteredJobs;
         final screenWidth = MediaQuery.of(context).size.width;
