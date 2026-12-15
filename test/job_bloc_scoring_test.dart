@@ -305,5 +305,45 @@ void main() {
         isTrue,
       );
     });
+
+    test('includes salary-less scraped jobs (salaryMax == 0) in filteredJobs', () async {
+      final mockClient = MockClient((request) async {
+        return http.Response('Service Unavailable', 503);
+      });
+
+      final bloc = JobBloc(
+        persistence: persistence,
+        httpClient: mockClient,
+        isHttpsWebOriginOverride: false,
+      );
+      addTearDown(bloc.close);
+
+      final noSalaryJob = JobModel(
+        id: 'scraped_no_salary',
+        title: 'Backend Engineer',
+        company: 'Figma',
+        location: 'Remote',
+        isRemote: true,
+        salaryMin: 0,
+        salaryMax: 0,
+        tags: const ['Python'],
+        matchScore: 75,
+        whyItFits: const ['Live extracted'],
+        skillGaps: const [],
+        tailoredPitch: 'Pitch',
+        recruiterMessage: 'Msg',
+        fullDescription: 'Python backend role',
+        postedTimeAgo: 'Live API',
+        applicationUrl: 'https://boards.greenhouse.io/figma/jobs/123',
+      );
+
+      bloc.add(AddScrapedJobs([noSalaryJob]));
+      await pumpEventQueue();
+
+      expect(
+        bloc.state.filteredJobs.any((j) => j.id == 'scraped_no_salary'),
+        isTrue,
+      );
+    });
   });
 }

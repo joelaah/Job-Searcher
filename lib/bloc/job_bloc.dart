@@ -123,7 +123,7 @@ class JobBloc extends Bloc<JobEvent, JobState> {
     final seenNewUrls = <String>{};
     final candidateJobs = <JobModel>[];
     for (final job in event.jobs) {
-      if (existingUrls.contains(job.applicationUrl)) continue;
+      if (job.applicationUrl.isNotEmpty && existingUrls.contains(job.applicationUrl)) continue;
       if (job.applicationUrl.isNotEmpty && !seenNewUrls.add(job.applicationUrl)) {
         continue;
       }
@@ -140,6 +140,7 @@ class JobBloc extends Bloc<JobEvent, JobState> {
     String? remoteScoringMode;
     bool backendAttempted = false;
     bool backendReachable = false;
+    int? backendStatusCode;
 
     if (!isMixedContentBlocked) {
       backendAttempted = true;
@@ -166,6 +167,7 @@ class JobBloc extends Bloc<JobEvent, JobState> {
             )
             .timeout(const Duration(seconds: 45));
 
+        backendStatusCode = response.statusCode;
         if (response.statusCode == 200) {
           final decoded = jsonDecode(response.body);
           if (decoded is Map<String, dynamic>) {
@@ -202,7 +204,7 @@ class JobBloc extends Bloc<JobEvent, JobState> {
 
     final List<JobModel> newScoredJobs = [];
     for (final job in candidateJobs) {
-      if (latestExistingUrls.contains(job.applicationUrl)) continue;
+      if (job.applicationUrl.isNotEmpty && latestExistingUrls.contains(job.applicationUrl)) continue;
 
       final remote = remoteResultsById[job.id];
       if (remote != null) {
@@ -234,9 +236,19 @@ class JobBloc extends Bloc<JobEvent, JobState> {
 
     if (newScoredJobs.isEmpty) return;
     final combined = [...newScoredJobs, ...currentState.allJobs];
-    final fallbackNotice = (backendAttempted && !backendReachable)
-        ? 'Python AI backend unavailable or timed out — scored ${newScoredJobs.length} job(s) using offline keyword fallback.'
-        : null;
+    String? fallbackNotice;
+    if (backendAttempted && !backendReachable) {
+      if (backendStatusCode == 401 || backendStatusCode == 403) {
+        fallbackNotice =
+            'Python AI backend auth required (HTTP $backendStatusCode) — scored ${newScoredJobs.length} job(s) using offline keyword fallback.';
+      } else if (backendStatusCode == 429) {
+        fallbackNotice =
+            'Python AI backend rate limit reached (HTTP 429) — scored ${newScoredJobs.length} job(s) using offline keyword fallback.';
+      } else {
+        fallbackNotice =
+            'Python AI backend unavailable or timed out — scored ${newScoredJobs.length} job(s) using offline keyword fallback.';
+      }
+    }
     emit(currentState.copyWith(
       allJobs: combined,
       scoringNotice: fallbackNotice,

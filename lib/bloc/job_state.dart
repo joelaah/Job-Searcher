@@ -207,7 +207,7 @@ class JobState {
       final effectiveScore = computeSteeredScore(job);
       if (effectiveScore < minMatchScore) return false;
       if (filterRemoteOnly && !job.isRemote) return false;
-      if (job.salaryMax < minSalary) return false;
+      if (job.salaryMax > 0 && job.salaryMax < minSalary) return false;
 
       if (searchQuery.trim().isNotEmpty) {
         final query = searchQuery.toLowerCase();
