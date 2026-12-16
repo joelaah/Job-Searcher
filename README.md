@@ -7,7 +7,7 @@
   <img src="https://img.shields.io/badge/AI-Google%20Gemini%20%26%20Groq-4285F4?logo=google&logoColor=white" alt="Gemini & Groq" />
   <img src="https://img.shields.io/badge/Embeddings-768--dim%20FastEmbed-FF6F00?logo=huggingface&logoColor=white" alt="FastEmbed" />
   <img src="https://img.shields.io/badge/Security-Zero--Knowledge%20RAM%20Vault-E0234E?logo=shield&logoColor=white" alt="Zero-Knowledge" />
-  <img src="https://img.shields.io/badge/Tests-20%2F20%20Backend%20%7C%2033%2F33%20Flutter-brightgreen?logo=checkmarx&logoColor=white" alt="Tests Passing" />
+  <img src="https://img.shields.io/badge/Tests-28%2F28%20Backend%20%7C%2036%2F36%20Flutter-brightgreen?logo=checkmarx&logoColor=white" alt="Tests Passing" />
   <img src="https://img.shields.io/badge/License-MIT-green" alt="MIT License" />
 </p>
 
@@ -18,28 +18,6 @@
   <a href="docs/API_REFERENCE.md"><strong>🔌 API Reference</strong></a> •
   <a href="docs/SECURITY.md"><strong>🛡️ Security Model</strong></a>
 </p>
-
----
-
-## 🌟 Visual Showcase & Demonstrable Reel
-
-<p align="center">
-  <a href="docs/assets/demo_reel.mp4"><strong>🎬 Watch Full Demo Reel Video (MP4)</strong></a> •
-  <a href="docs/assets/voiceover_demo.mp3"><strong>🎙️ Listen to AI Voiceover Track (MP3)</strong></a> •
-  <a href="docs/DEMO_WALKTHROUGH.md"><strong>📜 Read Walkthrough Script</strong></a>
-</p>
-
-<p align="center">
-  <a href="docs/assets/demo_reel.mp4">
-    <img src="docs/assets/hero_dashboard.jpg" alt="JOB SeArCh Desktop Dashboard - Click to Watch Reel" width="100%" />
-  </a>
-</p>
-<p align="center"><em>Real-time desktop dashboard featuring the Marine Glassmorphism Bento Grid, 98% AI Match indicators, 2D Latent Space Constellation, and Market Salary Telemetry. (Click preview above or <a href="docs/assets/demo_reel.mp4">click here to watch the full 90-second Demo Reel</a>).</em></p>
-
-<p align="center">
-  <img src="docs/assets/vault_scraper.jpg" alt="Zero-Knowledge Vault & Live ATS Scraper" width="100%" />
-</p>
-<p align="center"><em>RAM-only isolated credential assistant modal with 1-click auto-fill alongside real-time live ATS crawling streams.</em></p>
 
 ---
 
@@ -100,6 +78,28 @@ flowchart TB
 4. **Autonomous ATS Auto-Applier (Playwright Engine)**: Headless browser automation driver with stealth anti-detection (Cloudflare Turnstile mitigation) and human-in-the-loop review for **Ashby**, **Greenhouse**, and **Lever** forms. Never auto-submits without explicit applicant verification.
 5. **Dynamic Heuristic Re-ranking & Semantic Affinity Loop**: Client-side reactive BLoC state recalculates domain biases, tech-stack affinities, and role steering vectors in real time, paired with an offline/backend 768-dim dense embedding pipeline (FastEmbed `bge-base-en-v1.5` + Supabase `pgvector` HNSW index).
 6. **Web Demo Mixed Content Resilience**: On hosted HTTPS web environments (e.g., GitHub Pages), the client employs direct public ATS endpoints and an interactive simulation mode, avoiding browser Strict Mixed Content blocks while allowing full live Playwright automation in local desktop environments.
+
+---
+
+## 🌟 Visual Showcase & Product Walkthrough
+
+<p align="center">
+  <a href="docs/assets/demo_reel.mp4"><strong>🎬 Watch Full Demo Reel Video (MP4)</strong></a> •
+  <a href="docs/assets/voiceover_demo.mp3"><strong>🎙️ Listen to Walkthrough Audio (MP3)</strong></a> •
+  <a href="docs/DEMO_WALKTHROUGH.md"><strong>📜 Read Walkthrough Guide</strong></a>
+</p>
+
+<p align="center">
+  <a href="docs/assets/demo_reel.mp4">
+    <img src="docs/assets/hero_dashboard.jpg" alt="JOB SeArCh Desktop Dashboard - Click to Watch Reel" width="100%" />
+  </a>
+</p>
+<p align="center"><em>Real-time desktop dashboard featuring the Marine Glassmorphism Bento Grid, 98% AI Match indicators, 2D Latent Space Constellation, and Market Salary Telemetry. (Click preview above or <a href="docs/assets/demo_reel.mp4">click here to watch the full 90-second Demo Reel</a>).</em></p>
+
+<p align="center">
+  <img src="docs/assets/vault_scraper.jpg" alt="Zero-Knowledge Vault & Live ATS Scraper" width="100%" />
+</p>
+<p align="center"><em>RAM-only isolated credential assistant modal with 1-click auto-fill alongside real-time live ATS crawling streams.</em></p>
 
 ---
 
@@ -164,24 +164,24 @@ curl -X POST "http://localhost:8000/api/scrape-url" \
 
 Both the frontend client and the Python backend feature automated test suites verifying data models, state transitions, parsing logic, and API endpoints.
 
-### Run Flutter Test Suite (33/33 Passing)
+### Run Flutter Test Suite (36/36 Passing)
 ```bash
 # Runs JobModel, LocalCredential, BLoC, and widget tests
 flutter test
 ```
 ```
-00:00 +0: loading test/job_model_test.dart
+00:00 +0: loading test/job_bloc_scoring_test.dart
 ...
-33 tests passed across 7 test files!
+36 tests passed across 7 test files!
 ```
 
-### Run Python Backend Test Suite (20/20 Passing)
+### Run Python Backend Test Suite (28/28 Passing)
 ```bash
 cd backend
 python -m unittest test_server.py -v
 ```
 ```
-Ran 20 tests in 0.872s (mocked scrapers/LLM/embeddings/profile)
+Ran 28 tests in 6.162s (mocked scrapers/LLM/embeddings/profile)
 
 OK
 ```

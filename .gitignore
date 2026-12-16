@@ -140,7 +140,9 @@ temp_recording/
 live_*.png
 
 # Multi-agent coordination runtime & external directories
-.agents/teamwork/
+.agents/
+skills-lock.json
+docs/TEAMWORK_INTEGRATION.md
 teamwork_job_search/
 alignerr_python_course/
 candidate_profile.yaml

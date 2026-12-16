@@ -9,7 +9,7 @@ This guide serves as a **demonstration reel script and feature walkthrough** for
 | Asset | Format | Specs | Link |
 | :--- | :--- | :--- | :--- |
 | **Full Video Reel** | MP4 (H.264 / AAC) | 1080p Full HD, 90.8s, 4.0 MB | [🎬 Watch demo_reel.mp4](assets/demo_reel.mp4) |
-| **AI Voiceover Track** | MP3 (192 kbps) | `en-US-ChristopherNeural`, 90.8s | [🎙️ Listen voiceover_demo.mp3](assets/voiceover_demo.mp3) |
+| **Walkthrough Audio** | MP3 (192 kbps) | 90.8s narrated walkthrough | [🎙️ Listen voiceover_demo.mp3](assets/voiceover_demo.mp3) |
 | **Hero Dashboard UI** | JPEG | 1920x1080 High Resolution | [🖼️ View hero_dashboard.jpg](assets/hero_dashboard.jpg) |
 | **Vault & Scraper UI** | JPEG | 1920x1080 High Resolution | [🖼️ View vault_scraper.jpg](assets/vault_scraper.jpg) |
 
@@ -25,7 +25,7 @@ This guide serves as a **demonstration reel script and feature walkthrough** for
 
 ---
 
-## 🎙️ Official AI Voiceover Transcript (Synchronized in `demo_reel.mp4`)
+## 🎙️ Product Walkthrough Narrative (`demo_reel.mp4`)
 
 > *"Welcome to JOB SeArCh — the autonomous AI career discovery and intelligent matching engine.*
 > 
@@ -86,11 +86,11 @@ This guide serves as a **demonstration reel script and feature walkthrough** for
 ```bash
 # 1. Start Python Backend
 cd backend
-python -m unittest test_server.py   # Verify backend health (20/20 mocked tests passing)
+python -m unittest test_server.py   # Verify backend health (28/28 mocked tests passing)
 uvicorn server:app --reload --port 8000
 
 # 2. Start Flutter Web Frontend (in a new terminal)
-flutter test                        # Verify frontend unit/widget tests (33/33 passing)
+flutter test                        # Verify frontend unit/widget tests (36/36 passing)
 flutter run -d chrome --web-port=5000
 ```
 Visit `http://localhost:5000` to interact with the full live application.
