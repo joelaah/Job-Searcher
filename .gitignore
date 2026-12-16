@@ -150,3 +150,14 @@ candidate_profile.yaml
 !candidate_profile.example.yaml
 !**/candidate_profile.example.yaml
 tools/
+
+# Local debug/helper scripts & scratch files
+check_*.py
+debug_*.py
+anyone_page.html
+downloaded_avatar.jpg
+build_compliance_shield_manual.py
+build_interview_defense_pdf.py
+code_line_auditor.py
+find_form.py
+generate_ai_evaluator_masterclass_pdf.py
