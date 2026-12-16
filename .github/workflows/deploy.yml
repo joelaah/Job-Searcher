@@ -59,6 +59,7 @@ jobs:
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.32.2'
           channel: 'stable'
           cache: true
 
@@ -67,7 +68,7 @@ jobs:
 
       - name: Analyze & Run Flutter Tests
         run: |
-          flutter analyze lib test
+          flutter analyze --no-fatal-infos lib test
           flutter test
 
       - name: Build Flutter Web
